@@ -171,6 +171,14 @@ run_suite() {
   # Metrics
   curl -fsS "$BASE_URL/metrics" | grep -q '^go_goroutines' || fail "/metrics has no Go runtime metrics"
   log "ok: /metrics"
+
+  # docker stop sends SIGTERM, like Kubernetes: the server shuts down gracefully
+  docker stop -t 10 "$PREFIX-$suite-app" > /dev/null
+  local exit_code
+  exit_code=$(docker inspect -f '{{.State.ExitCode}}' "$PREFIX-$suite-app")
+  [ "$exit_code" = "0" ] || fail "graceful shutdown on SIGTERM: want exit code 0, got $exit_code"
+  docker logs "$PREFIX-$suite-app" 2>&1 | grep -q 'shutting down' || fail "no shutdown message in the logs"
+  log "ok: graceful shutdown on SIGTERM"
 }
 
 if [ "${SKIP_BUILD:-0}" != "1" ]; then

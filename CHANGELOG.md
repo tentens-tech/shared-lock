@@ -30,5 +30,10 @@ Releases up to v1.1.8 are listed on the [releases page](https://github.com/tente
 ### Fixed
 
 - `SHARED_LOCK_STORAGE_TYPE=mock` panicked on the first `/lease` request.
+- `SHARED_LOCK_SERVER_READ_TIMEOUT`, `SHARED_LOCK_SERVER_WRITE_TIMEOUT`, `SHARED_LOCK_SERVER_IDLE_TIMEOUT` and
+  `SHARED_LOCK_SERVER_SHUTDOWN_TIMEOUT` were ignored and the defaults were always used. They are now parsed as Go
+  durations (`30s`, `2m`); an invalid value is logged and the default is used.
+- `SIGTERM` (sent by Kubernetes and `docker stop`) killed the process without a graceful shutdown; it now shuts the
+  HTTP server down within `SHARED_LOCK_SERVER_SHUTDOWN_TIMEOUT` and exits with status 0, like `SIGINT`.
 
 [Unreleased]: https://github.com/tentens-tech/shared-lock/compare/v1.1.8...HEAD

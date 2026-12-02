@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"syscall"
 
 	log "github.com/sirupsen/logrus"
 	"github.com/tentens-tech/shared-lock/internal/bootstrap"
@@ -29,8 +30,10 @@ func sharedLockProcess(cmd *cobra.Command, _ []string) error {
 
 	errGroup, errGroupCtx := errgroup.WithContext(ctx)
 
+	// SIGTERM is what Kubernetes and docker stop send, SIGINT is Ctrl+C.
 	var runChan = make(chan os.Signal, 1)
-	signal.Notify(runChan, os.Interrupt)
+	signal.Notify(runChan, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(runChan)
 
 	configuration := config.NewConfig()
 	if configuration.Debug {

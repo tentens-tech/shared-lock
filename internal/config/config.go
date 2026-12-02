@@ -104,23 +104,34 @@ func NewConfig() *Config {
 	}
 }
 
+// getEnv returns the value of the environment variable key parsed as the type
+// of defaultVal, or defaultVal when the variable is unset or can't be parsed.
 func getEnv[T any](key string, defaultVal T) T {
-	if value, exists := os.LookupEnv(key); exists {
-		switch any(defaultVal).(type) {
-		case string:
-			return any(value).(T)
-		case int:
-			if intVal, err := strconv.Atoi(value); err == nil {
-				return any(intVal).(T)
-			}
-		case bool:
-			if boolVal, err := strconv.ParseBool(value); err == nil {
-				return any(boolVal).(T)
-			}
-		}
+	value, exists := os.LookupEnv(key)
+	if !exists {
+		return defaultVal
 	}
 
-	return defaultVal
+	var parsed any
+	var err error
+	switch any(defaultVal).(type) {
+	case string:
+		parsed = value
+	case int:
+		parsed, err = strconv.Atoi(value)
+	case bool:
+		parsed, err = strconv.ParseBool(value)
+	case time.Duration:
+		parsed, err = time.ParseDuration(value)
+	default:
+		err = fmt.Errorf("unsupported type %T", defaultVal)
+	}
+	if err != nil {
+		log.Printf("Invalid value %q of %s, using the default %v: %v", value, key, defaultVal, err)
+		return defaultVal
+	}
+
+	return parsed.(T)
 }
 
 func checkEtcdEndpointsList(etcdEndpointsList string) ([]string, error) {
