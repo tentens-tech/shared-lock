@@ -36,7 +36,7 @@ go build -o load scripts/load.go
 ### Command Line Options
 
 | Option | Description | Default |
-|--------|-------------|---------|
+| ------ | ----------- | ------- |
 | `-url` | Base URL of the application | `http://localhost:8080` |
 | `-endpoint` | API endpoint to test | `/lease` |
 | `-method` | HTTP method to use | `POST` |
