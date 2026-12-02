@@ -46,13 +46,16 @@ func sharedLockProcess(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	errGroup.Go(func() error {
-		server := httpserver.New(app)
+	// The server is created before anything can call Shutdown on it: a signal
+	// received during startup stays queued in runChan and shuts it down below.
+	server := httpserver.New(app)
+	server.Init(&configuration.Server)
 
+	errGroup.Go(func() error {
 		log.Printf("Server is starting on %s\n", configuration.Server.Port)
 		serverErrChan := make(chan error, 1)
 		go func() {
-			if err := server.Start(&configuration.Server); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			if err := server.Start(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				log.Errorf("Server encountered an error: %v", err)
 				serverErrChan <- err
 				return
@@ -73,7 +76,7 @@ func sharedLockProcess(cmd *cobra.Command, _ []string) error {
 			defer cancel()
 
 			log.Printf("Server is shutting down due to %+v\n", interrupt)
-			if err := server.Server.Shutdown(ctxWithTimeout); err != nil {
+			if err := server.Shutdown(ctxWithTimeout); err != nil {
 				log.Errorf("Server was unable to gracefully shutdown due to err: %+v", err)
 				return err
 			}
