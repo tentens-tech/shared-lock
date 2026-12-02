@@ -20,6 +20,9 @@ on:
   # skipped when a PR only changes documentation, see the changes job.
   pull_request:
     branches: [ main ]
+  # main uses a merge queue: the required "CI Result" check must also run on
+  # the temporary merge branch the queue builds, or queued PRs never merge.
+  merge_group:
   workflow_dispatch:
 
 concurrency:
