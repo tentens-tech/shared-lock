@@ -52,9 +52,10 @@ spec:
     spec:
       containers:
       - name: shared-lock-api
-        # Pin the version you run, or better its digest (ghcr.io/tentens-tech/shared-lock@sha256:...)
+        # Pin the version you run, or better its digest (ghcr.io/tentens-tech/shared-lock@sha256:...),
+        # and switch to imagePullPolicy: IfNotPresent. Always is needed only for the mutable latest tag.
         image: ghcr.io/tentens-tech/shared-lock:latest
-        imagePullPolicy: IfNotPresent
+        imagePullPolicy: Always
         args:
         - serve
         env:

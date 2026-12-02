@@ -66,7 +66,7 @@ trap cleanup_all EXIT
 # request METHOD PATH [BODY] [TTL]: prints "<status> <body>"
 request() {
   local method=$1 path=$2 body=${3:-} ttl=${4:-}
-  local args=(-sS -o "$TMP_BODY" -w '%{http_code}' -X "$method" -H 'Content-Type: application/json')
+  local args=(-sS --max-time 10 -o "$TMP_BODY" -w '%{http_code}' -X "$method" -H 'Content-Type: application/json')
   if [ -n "$ttl" ]; then
     args+=(-H "x-lease-ttl: $ttl")
   fi
@@ -89,7 +89,7 @@ expect_status() {
 
 wait_healthy() {
   for _ in $(seq 1 60); do
-    if curl -fsS "$BASE_URL/health" > /dev/null 2>&1; then
+    if curl -fsS --max-time 2 "$BASE_URL/health" > /dev/null 2>&1; then
       return 0
     fi
     sleep 0.5
@@ -102,24 +102,25 @@ run_suite() {
   CURRENT=$suite
   local net="$PREFIX-$suite"
 
-  docker pull -q "$(etcd_image "$suite")" > /dev/null
-  docker network create "$net" > /dev/null
+  docker pull -q "$(etcd_image "$suite")" > /dev/null || { fail "cannot pull etcd"; return 1; }
+  docker network create "$net" > /dev/null || { fail "cannot create the network"; return 1; }
   docker run -d --name "$PREFIX-$suite-etcd" --network "$net" --network-alias etcd \
     "$(etcd_image "$suite")" \
     etcd --name e2e \
       --data-dir /tmp/etcd \
       --listen-client-urls http://0.0.0.0:2379 \
-      --advertise-client-urls http://etcd:2379 > /dev/null
+      --advertise-client-urls http://etcd:2379 > /dev/null || { fail "cannot start etcd"; return 1; }
 
   docker run -d --name "$PREFIX-$suite-app" --network "$net" \
     --read-only --cap-drop ALL --security-opt no-new-privileges \
     -p 127.0.0.1::8080 \
     -e SHARED_LOCK_ETCD_ADDR_LIST=http://etcd:2379 \
     -e SHARED_LOCK_DEBUG=true \
-    "$IMAGE" > /dev/null
+    "$IMAGE" > /dev/null || { fail "cannot start shared-lock"; return 1; }
 
   local port
   port=$(docker port "$PREFIX-$suite-app" 8080/tcp | head -1 | sed 's/.*://')
+  [ -n "$port" ] || { fail "shared-lock has no published port"; return 1; }
   BASE_URL="http://127.0.0.1:$port"
   log "etcd $(etcd_image "$suite" | sed 's/@.*//'), shared-lock on $BASE_URL"
 
@@ -130,7 +131,8 @@ run_suite() {
   [ "$user" = "1010:1010" ] || fail "image user: want 1010:1010, got '$user'"
 
   local version
-  version=$(docker run --rm "$IMAGE" --version)
+  # run_suite is called as `run_suite || ...`, so errexit is off here: check exit codes explicitly
+  version=$(docker run --rm "$IMAGE" --version) || { fail "shared-lock --version failed"; return 1; }
   log "version: $version"
 
   # A new key gets a lease
@@ -169,11 +171,11 @@ run_suite() {
   expect_status 500 "$res" "keepalive with a malformed lease ID"
 
   # Metrics
-  curl -fsS "$BASE_URL/metrics" | grep -q '^go_goroutines' || fail "/metrics has no Go runtime metrics"
+  curl -fsS --max-time 10 "$BASE_URL/metrics" | grep -q '^go_goroutines' || fail "/metrics has no Go runtime metrics"
   log "ok: /metrics"
 
   # docker stop sends SIGTERM, like Kubernetes: the server shuts down gracefully
-  docker stop -t 10 "$PREFIX-$suite-app" > /dev/null
+  docker stop -t 10 "$PREFIX-$suite-app" > /dev/null || { fail "docker stop failed"; return 1; }
   local exit_code
   exit_code=$(docker inspect -f '{{.State.ExitCode}}' "$PREFIX-$suite-app")
   [ "$exit_code" = "0" ] || fail "graceful shutdown on SIGTERM: want exit code 0, got $exit_code"

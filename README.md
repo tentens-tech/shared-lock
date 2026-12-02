@@ -141,7 +141,17 @@ curl -X POST http://localhost:8080/lease \
 curl -X POST http://localhost:8080/keepalive -d "7587883520138092345"
 ```
 
-Send keepalives more often than the TTL (e.g. every TTL/3) and stop the work when a keepalive returns `204`.
+### Holding a lock safely
+
+- Send keepalives more often than the TTL, e.g. every TTL/3, so that one lost or slow request doesn't end the lease.
+- Track when the lease was last confirmed: the time a request that returned `200` (or the `201` of `/lease`) was
+  **sent**, not when its answer arrived. The lease is valid until that time plus the TTL.
+- Stop the work before that deadline whenever renewal is not confirmed: on `204`, but also on timeouts, connection
+  errors and `5xx`. Give every keepalive request a timeout well below the TTL. A client that keeps working while it
+  cannot reach shared-lock may still be running after its lease expired and another client took the lock.
+- A lease bounds how long a holder is trusted, it doesn't stop a paused process (GC pause, VM freeze) from acting
+  after the lease expired. When two holders at once would corrupt data, also fence the writes: pass the lease ID to
+  the protected resource and reject writes from a lease that is no longer current.
 
 ### Health check
 

@@ -12,6 +12,7 @@ jobs:
   stale:
     runs-on: ubuntu-latest
     permissions:
+      actions: write        # The action keeps its processing state in the Actions cache
       issues: write
       pull-requests: write
     steps:

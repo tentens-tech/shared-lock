@@ -165,16 +165,18 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # vX.Y.Z, X.Y and X (not for 0.x) tags; latest only for non-prerelease tags
+      # vX.Y.Z, vX.Y and vX (not for 0.x) tags; latest only for non-prerelease tags.
+      # The v comes from prefix=v, not from the pattern: for a prerelease tag the
+      # action ignores the pattern and uses {{version}}, which would drop the v.
       - name: Extract image metadata
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
-            type=semver,pattern=v{{version}}
-            type=semver,pattern=v{{major}}.{{minor}}
-            type=semver,pattern=v{{major}}
+            type=semver,pattern={{version}},prefix=v
+            type=semver,pattern={{major}}.{{minor}},prefix=v
+            type=semver,pattern={{major}},prefix=v
           flavor: |
             latest=auto
 
@@ -252,8 +254,9 @@ jobs:
           Binaries for linux/amd64 and linux/arm64 and their \`checksums.txt\` are attached below.
 
           \`\`\`bash
-          curl -fsSL https://github.com/$REPO/releases/download/$RELEASE_TAG/shared-lock_${RELEASE_TAG}_linux_amd64.tar.gz | tar xz shared-lock
+          curl -fsSLO https://github.com/$REPO/releases/download/$RELEASE_TAG/shared-lock_${RELEASE_TAG}_linux_amd64.tar.gz
           gh attestation verify shared-lock_${RELEASE_TAG}_linux_amd64.tar.gz --repo $REPO
+          tar xzf shared-lock_${RELEASE_TAG}_linux_amd64.tar.gz shared-lock
           \`\`\`
 
           NOTES
