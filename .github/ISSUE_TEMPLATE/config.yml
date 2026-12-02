@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://github.com/tentens-tech/shared-lock#readme
+    about: Check the documentation before opening an issue
+  - name: Report a security vulnerability
+    url: https://github.com/tentens-tech/shared-lock/security/advisories/new
+    about: Please report security issues privately, not in public issues

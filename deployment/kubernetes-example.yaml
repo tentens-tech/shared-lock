@@ -52,10 +52,9 @@ spec:
     spec:
       containers:
       - name: shared-lock-api
-        image: 1010s/shared-lock:main
-        imagePullPolicy: Always
-        command:
-        - /usr/bin/shared-lock
+        # Pin the version you run, or better its digest (ghcr.io/tentens-tech/shared-lock@sha256:...)
+        image: ghcr.io/tentens-tech/shared-lock:latest
+        imagePullPolicy: IfNotPresent
         args:
         - serve
         env:
@@ -102,13 +101,25 @@ spec:
           requests:
             cpu: 100m
             memory: 64Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
         volumeMounts:
         - mountPath: /cert/tls/
           name: etcd-main-tls
           readOnly: true
       dnsPolicy: ClusterFirst
       restartPolicy: Always
-      securityContext: {}
+      securityContext:
+        # The image runs as 1010:1010
+        runAsNonRoot: true
+        runAsUser: 1010
+        runAsGroup: 1010
+        seccompProfile:
+          type: RuntimeDefault
       terminationGracePeriodSeconds: 30
       volumes:
       - name: etcd-main-tls

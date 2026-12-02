@@ -1,0 +1,415 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - '**.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'deployment/**'
+      - 'Makefile'
+      - '.golangci.yml'
+      - '.dockerignore'
+      - 'example/**'
+      - 'scripts/**'
+      - 'test/**'
+      - '.github/workflows/ci.yml'
+  # Every PR starts CI, so the "CI Result" check can be required by the branch
+  # ruleset (a required check that never runs blocks the merge). The jobs are
+  # skipped when a PR only changes documentation, see the changes job.
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Latest patch release of this Go version. go.mod only sets the minimum (go 1.26.0),
+  # building with it would ship the standard library vulnerabilities fixed since.
+  GO_VERSION: '1.26'
+
+# Default permissions for all jobs
+permissions:
+  contents: read
+
+jobs:
+  # Decides whether the code jobs run: a PR that only changes documentation
+  # skips them. Pushes to main are already filtered by paths.
+  changes:
+    name: Detect Changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout code
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check changed files
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Documentation: Markdown files and the files that only configure docs and issues
+          DOCS='(\.md$|^LICENSE$|^NOTICE$|^\.github/ISSUE_TEMPLATE/|^\.markdownlint\.json$|^\.lycheeignore$|^\.github/workflows/docs\.yml$)'
+          # A failed diff must fail the job, not skip the checks. --no-renames lists
+          # both paths of a renamed file, so moving code to a docs path runs CI.
+          CHANGED=$(git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA")
+          CODE_FILES=$(echo "$CHANGED" | grep -Ev "$DOCS" || true)
+          if [ -n "$CODE_FILES" ]; then
+            echo "Code changes:"
+            echo "$CODE_FILES"
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Only documentation changed, skipping the code jobs"
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  lint:
+    name: Lint
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read  # Required for only-new-issues
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          # Show only new issues on PRs
+          only-new-issues: ${{ github.event_name == 'pull_request' }}
+          problem-matchers: true
+
+      - name: Check formatting and go.mod
+        run: |
+          UNFORMATTED=$(git ls-files -z '*.go' | xargs -0 gofmt -l)
+          if [ -n "$UNFORMATTED" ]; then
+            echo "::error::Files are not gofmt-ed:"; echo "$UNFORMATTED"; exit 1
+          fi
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum || { echo "::error::go.mod/go.sum are not tidy, run 'go mod tidy'"; exit 1; }
+
+      - name: Run shellcheck
+        run: shellcheck test/e2e/run.sh
+
+  test:
+    name: Test
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write  # Required for test report annotations
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+
+      - name: Install gotestsum
+        run: go install gotest.tools/gotestsum@v1.13.0
+
+      - name: Run tests with JUnit output
+        run: gotestsum --junitfile junit.xml --format testdox -- -race -coverprofile=coverage.out -covermode=atomic ./...
+
+      - name: Run benchmarks
+        run: go test -run '^$' -bench=. -benchmem ./...
+
+      - name: Generate test summary
+        if: always()
+        run: |
+          {
+            echo "## Test Results"
+            if [ -f junit.xml ]; then
+              TESTS=$(grep -o 'tests="[0-9]*"' junit.xml | head -1 | grep -o '[0-9]*')
+              FAILURES=$(grep -o 'failures="[0-9]*"' junit.xml | head -1 | grep -o '[0-9]*')
+              ERRORS=$(grep -o 'errors="[0-9]*"' junit.xml | head -1 | grep -o '[0-9]*')
+              TIME=$(grep -o 'time="[0-9.]*"' junit.xml | head -1 | grep -o '[0-9.]*')
+              echo "| Metric | Value |"
+              echo "|--------|-------|"
+              echo "| Total Tests | ${TESTS:-0} |"
+              echo "| Passed | $((${TESTS:-0} - ${FAILURES:-0} - ${ERRORS:-0})) |"
+              echo "| Failed | ${FAILURES:-0} |"
+              echo "| Errors | ${ERRORS:-0} |"
+              echo "| Duration | ${TIME:-0}s |"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Generate coverage summary
+        if: always()
+        run: |
+          {
+            echo ""
+            echo "## Coverage Report"
+            if [ -f coverage.out ]; then
+              COVERAGE=$(go tool cover -func=coverage.out | grep total | awk '{print $3}')
+              echo "**Total Coverage: ${COVERAGE}**"
+              echo ""
+              echo "<details><summary>Least covered functions</summary>"
+              echo ""
+              echo '```'
+              go tool cover -func=coverage.out | grep -v '^total:' | sort -k3 -n | head -40
+              echo '```'
+              echo "</details>"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload test results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: test-results
+          path: |
+            junit.xml
+            coverage.out
+          retention-days: 30
+
+      - name: Test Report
+        uses: dorny/test-reporter@d1b5dff021aa968b288b02285a8bf47471c5928a # v3.2.0
+        # Forks don't get checks: write
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        with:
+          name: Go Tests
+          path: junit.xml
+          reporter: java-junit
+          fail-on-error: false
+
+      # Tokenless-safe: forks and repositories without CODECOV_TOKEN never fail the build
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: ./coverage.out
+          fail_ci_if_error: false
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+  govulncheck:
+    name: Govulncheck
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+
+      # Known vulnerabilities in reachable code fail the job
+      - name: Run govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+  build:
+    name: Build (${{ matrix.goarch }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        goarch: [ amd64, arm64 ]
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+
+      - name: Build binary
+        env:
+          CGO_ENABLED: '0'
+          GOOS: linux
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          go build -trimpath -ldflags "-s -w" -o bin/shared-lock .
+          {
+            echo "## Build linux/${GOARCH}"
+            echo "| Property | Value |"
+            echo "|----------|-------|"
+            echo "| Binary Size | $(du -h bin/shared-lock | cut -f1) |"
+            echo "| Go Version | $(go env GOVERSION) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shared-lock-linux-${{ matrix.goarch }}
+          path: bin/shared-lock
+          retention-days: 7
+
+  docker-build:
+    name: Docker Build and Scan
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write  # Required for uploading SARIF results
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build Docker image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deployment/docker/Dockerfile
+          push: false
+          load: true
+          tags: shared-lock:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Fixed CRITICAL and HIGH vulnerabilities in the image fail the job
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: shared-lock:ci
+          format: sarif
+          output: trivy-results.sarif
+          severity: 'CRITICAL,HIGH'
+          limit-severities-for-sarif: true
+          ignore-unfixed: true
+          exit-code: '1'
+
+      # Only works if Code Scanning is enabled; forks don't get security-events: write
+      - name: Upload Trivy SARIF
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        with:
+          sarif_file: trivy-results.sarif
+          category: trivy-image
+
+  e2e:
+    name: End-to-end Tests
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run e2e suites
+        run: make e2e
+
+      - name: Upload e2e logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-logs
+          path: test/e2e/.logs/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # The single check to require in the branch ruleset: it passes when every job
+  # passed or was skipped because the PR only changes documentation.
+  ci-result:
+    name: CI Result
+    needs: [changes, lint, test, govulncheck, build, docker-build, e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Check job results
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != "success" ] && [ "$r" != "skipped" ]; then
+              echo "::error::A CI job finished with result: $r"
+              exit 1
+            fi
+          done

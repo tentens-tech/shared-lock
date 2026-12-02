@@ -1,0 +1,276 @@
+name: Release
+
+on:
+  push:
+    tags: [ 'v*.*.*' ]
+
+# Releases are never cancelled halfway
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # Latest patch release of this Go version, see ci.yml
+  GO_VERSION: '1.26'
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  setup:
+    name: Setup Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      prerelease: ${{ steps.resolve.outputs.prerelease }}
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Validate tag
+        id: resolve
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! echo "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::Tag '$TAG' doesn't look like vX.Y.Z"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          case "$TAG" in *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;; *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;; esac
+
+  test:
+    name: Test
+    needs: setup
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+          cache: false  # Release builds don't use caches
+
+      - name: Run tests
+        run: go test -race ./...
+
+  binaries:
+    name: Binaries
+    needs: [setup, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write      # Sign the build provenance
+      attestations: write  # Store the build provenance
+    env:
+      RELEASE_TAG: ${{ needs.setup.outputs.tag }}
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+          cache: false  # Release builds don't use caches
+
+      - name: Build binaries
+        run: |
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            name="shared-lock_${RELEASE_TAG}_linux_${arch}"
+            mkdir -p "build/$name"
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath \
+              -ldflags "-s -w -X github.com/tentens-tech/shared-lock/internal/delivery.Version=${RELEASE_TAG}" \
+              -o "build/$name/shared-lock" .
+            cp LICENSE README.md "build/$name/"
+            tar -C "build/$name" -czf "dist/$name.tar.gz" shared-lock LICENSE README.md
+          done
+          (cd dist && sha256sum -- *.tar.gz > checksums.txt && cat checksums.txt)
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.tar.gz
+
+      - name: Upload binaries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binaries
+          path: dist/
+
+  # One multi-arch image (linux/amd64, linux/arm64). The Dockerfile cross-compiles
+  # with TARGETOS/TARGETARCH, so the arm64 image is not built under emulation.
+  # The image carries an SBOM and a provenance attestation (BuildKit), a keyless
+  # cosign signature and a GitHub build provenance attestation.
+  docker:
+    name: Docker Image
+    needs: [setup, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write      # Push to ghcr.io
+      id-token: write      # Keyless cosign signing and attestation
+      attestations: write  # Store the build provenance
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # vX.Y.Z, X.Y and X (not for 0.x) tags; latest only for non-prerelease tags
+      - name: Extract image metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=semver,pattern=v{{version}}
+            type=semver,pattern=v{{major}}.{{minor}}
+            type=semver,pattern=v{{major}}
+          flavor: |
+            latest=auto
+
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deployment/docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          sbom: true
+          provenance: mode=max
+          build-args: |
+            VERSION=${{ needs.setup.outputs.tag }}
+
+      - name: Sign the image with cosign (keyless)
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+
+      - name: Attest image build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+  release:
+    name: Create Release
+    needs: [setup, binaries, docker]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # Create the GitHub release
+    env:
+      RELEASE_TAG: ${{ needs.setup.outputs.tag }}
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Download binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binaries
+          path: release
+
+      - name: Write release notes header
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          cat > release_notes.md << NOTES
+          Distributed lock service on top of etcd leases, with an HTTP API.
+
+          ### Docker image
+
+          \`\`\`bash
+          docker pull ghcr.io/$REPO:$RELEASE_TAG
+          \`\`\`
+
+          Verify the signature (keyless, Sigstore):
+
+          \`\`\`bash
+          cosign verify ghcr.io/$REPO:$RELEASE_TAG \\
+            --certificate-identity-regexp '^https://github.com/$REPO/\.github/workflows/release\.yml@refs/tags/' \\
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          \`\`\`
+
+          ### Binary
+
+          Binaries for linux/amd64 and linux/arm64 and their \`checksums.txt\` are attached below.
+
+          \`\`\`bash
+          curl -fsSL https://github.com/$REPO/releases/download/$RELEASE_TAG/shared-lock_${RELEASE_TAG}_linux_amd64.tar.gz | tar xz shared-lock
+          gh attestation verify shared-lock_${RELEASE_TAG}_linux_amd64.tar.gz --repo $REPO
+          \`\`\`
+
+          NOTES
+
+      - name: Create Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PRERELEASE: ${{ needs.setup.outputs.prerelease }}
+        run: |
+          flags=()
+          if [ "$PRERELEASE" = "true" ]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$RELEASE_TAG" release/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "shared-lock $RELEASE_TAG" \
+            --notes-file release_notes.md \
+            --generate-notes \
+            --verify-tag \
+            "${flags[@]}"

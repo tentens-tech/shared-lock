@@ -1,0 +1,19 @@
+# Badges and pages of workflows that only exist after they are merged to main
+https://github.com/tentens-tech/shared-lock/actions/workflows/.*
+# Pages that need a signed-in user
+https://github.com/tentens-tech/shared-lock/security/advisories/new
+# Badge images and report cards: external services that sometimes time out
+https://img.shields.io/.*
+https://goreportcard.com/.*
+https://codecov.io/.*
+https://api.securityscorecards.dev/.*
+https://scorecard.dev/.*
+# Registry pages need a registry client
+https://ghcr.io/.*
+# Release and compare links of CHANGELOG exist only after the tag is pushed
+https://github.com/tentens-tech/shared-lock/releases/tag/.*
+https://github.com/tentens-tech/shared-lock/compare/.*
+# Local addresses in examples
+http://localhost.*
+http://127.0.0.1.*
+https://etcd.etcd.svc.cluster.local.*

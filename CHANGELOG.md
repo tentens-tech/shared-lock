@@ -1,0 +1,34 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and the project uses [Semantic Versioning](https://semver.org/).
+Releases up to v1.1.8 are listed on the [releases page](https://github.com/tentens-tech/shared-lock/releases).
+
+## [Unreleased]
+
+### Added
+
+- Multi-arch container image (linux/amd64, linux/arm64) on `ghcr.io/tentens-tech/shared-lock`, signed with cosign,
+  with SBOM and provenance; release binaries with checksums and build provenance.
+- `shared-lock --version`; the version is set at build time
+  (`-ldflags -X github.com/tentens-tech/shared-lock/internal/delivery.Version=...`).
+- Docker-based end-to-end tests against etcd v3.5, v3.6 and v3.7, `Makefile`, CI with lint, govulncheck, CodeQL,
+  Trivy, dependency review and OpenSSF Scorecard, Dependabot.
+- Contributing guide, security policy, code of conduct, issue and pull request templates.
+
+### Changed
+
+- Images are published to `ghcr.io/tentens-tech/shared-lock` on `vX.Y.Z` tags (tags `vX.Y.Z`, `vX.Y`, `vX`,
+  `latest`) instead of Docker Hub `1010s/shared-lock` on every push.
+- The image is based on `distroless/static` instead of `alpine`, runs as UID:GID `1010:1010` instead of root, works
+  with a read-only root filesystem and starts `serve` by default. The binary stays at `/usr/bin/shared-lock`.
+  The binary is no longer compressed with UPX.
+- Dependencies are updated: etcd client v3.7, gRPC v1.85 and others, fixing known vulnerabilities reported by
+  govulncheck. The e2e tests confirm the etcd client works with etcd servers v3.5, v3.6 and v3.7.
+
+### Fixed
+
+- `SHARED_LOCK_STORAGE_TYPE=mock` panicked on the first `/lease` request.
+
+[Unreleased]: https://github.com/tentens-tech/shared-lock/compare/v1.1.8...HEAD
