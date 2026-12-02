@@ -2,13 +2,12 @@ package http
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"strconv"
 	"time"
 
-	_ "net/http/pprof"
+	_ "net/http/pprof" //nolint:gosec // served only on the app mux when SHARED_LOCK_PPROF_ENABLED=true
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	log "github.com/sirupsen/logrus"
@@ -104,7 +103,7 @@ func (s *Server) handleLease(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}
 
-	_, err = w.Write([]byte(fmt.Sprintf("%v", leaseID)))
+	_, err = w.Write([]byte(strconv.FormatInt(leaseID, 10)))
 	if err != nil {
 		log.Errorf("Failed to write response for /lease endpoint, %v", err)
 		return
@@ -142,6 +141,6 @@ func (s *Server) handleKeepalive(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }

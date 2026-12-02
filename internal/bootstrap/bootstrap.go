@@ -14,34 +14,32 @@ import (
 )
 
 func newStorageConnection(cfg *config.Config) (storage.Storage, error) {
-	if cfg.Storage.Type == "etcd" {
+	switch cfg.Storage.Type {
+	case "etcd":
 		storageConnection, err := etcd.New(cfg)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create etcd storage connection, %v", err)
 		}
 		return storageConnection, nil
-	} else if cfg.Storage.Type == "mock" {
-		return &mock.Storage{}, nil
+	case "mock":
+		return mock.New(), nil
+	default:
+		return nil, fmt.Errorf("unsupported storage type: %v", cfg.Storage.Type)
 	}
-
-	return nil, fmt.Errorf("unsupported storage type: %v", cfg.Storage.Type)
 }
 
-func newCache(cfg *config.Config) (*cache.Cache, error) {
+func newCache(cfg *config.Config) *cache.Cache {
 	if cfg.Cache.Enabled {
 		log.Info("Cache is enabled")
-		return cache.New(cfg.Cache.Size), nil
+		return cache.New(cfg.Cache.Size)
 	}
 
 	log.Info("Cache is disabled")
-	return nil, nil
+	return nil
 }
 
 func NewApplication(ctx context.Context, cfg *config.Config) (*application.Application, error) {
-	leaseCache, err := newCache(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create cache: %v", err)
-	}
+	leaseCache := newCache(cfg)
 
 	storageConnection, err := newStorageConnection(cfg)
 	if err != nil {
