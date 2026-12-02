@@ -7,6 +7,8 @@ Releases up to v1.1.8 are listed on the [releases page](https://github.com/tente
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-02
+
 ### Added
 
 - Multi-arch container image (linux/amd64, linux/arm64) on `ghcr.io/tentens-tech/shared-lock`, signed with cosign,
@@ -36,4 +38,5 @@ Releases up to v1.1.8 are listed on the [releases page](https://github.com/tente
 - `SIGTERM` (sent by Kubernetes and `docker stop`) killed the process without a graceful shutdown; it now shuts the
   HTTP server down within `SHARED_LOCK_SERVER_SHUTDOWN_TIMEOUT` and exits with status 0, like `SIGINT`.
 
-[Unreleased]: https://github.com/tentens-tech/shared-lock/compare/v1.1.8...HEAD
+[Unreleased]: https://github.com/tentens-tech/shared-lock/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/tentens-tech/shared-lock/compare/v1.1.8...v1.2.0
