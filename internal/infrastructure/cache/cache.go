@@ -10,13 +10,13 @@ import (
 
 type Cache struct {
 	mu       sync.RWMutex
-	items    map[string]*CacheItem
+	items    map[string]*Item
 	maxSize  int
 	lruList  *list.List
 	keyToLRU map[string]*list.Element
 }
 
-type CacheItem struct {
+type Item struct {
 	Value      interface{}
 	Expiration time.Time
 	key        string
@@ -33,7 +33,7 @@ type LeaseCacheRecord struct {
 
 func New(cacheSize int) *Cache {
 	cache := &Cache{
-		items:    make(map[string]*CacheItem),
+		items:    make(map[string]*Item),
 		maxSize:  cacheSize,
 		lruList:  list.New(),
 		keyToLRU: make(map[string]*list.Element),
@@ -62,7 +62,7 @@ func (c *Cache) Set(key string, value interface{}, ttl time.Duration) {
 		c.evictOldest()
 	}
 
-	c.items[key] = &CacheItem{
+	c.items[key] = &Item{
 		Value:      value,
 		Expiration: time.Now().Add(ttl),
 		key:        key,

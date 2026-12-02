@@ -1,1 +1,11 @@
 .DS_Store
+.idea/
+
+# Build and test output
+/shared-lock
+/load
+bin/
+dist/
+coverage.out
+junit.xml
+test/e2e/.logs/

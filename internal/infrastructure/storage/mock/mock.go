@@ -21,7 +21,7 @@ func New() *Storage {
 	}
 }
 
-func (s *Storage) CheckLeasePresence(ctx context.Context, key string) (int64, error) {
+func (s *Storage) CheckLeasePresence(_ context.Context, key string) (int64, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	leaseKey := DefaultPrefix + key
@@ -31,7 +31,7 @@ func (s *Storage) CheckLeasePresence(ctx context.Context, key string) (int64, er
 	return 0, nil
 }
 
-func (s *Storage) CreateLease(ctx context.Context, key string, leaseTTL int64, data []byte) (string, int64, error) {
+func (s *Storage) CreateLease(_ context.Context, key string, _ int64, _ []byte) (string, int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -44,7 +44,7 @@ func (s *Storage) CreateLease(ctx context.Context, key string, leaseTTL int64, d
 	return storage.StatusCreated, leaseID, nil
 }
 
-func (s *Storage) KeepLeaseOnce(ctx context.Context, leaseID int64) error {
+func (s *Storage) KeepLeaseOnce(_ context.Context, leaseID int64) error {
 	if leaseID == 999 {
 		return fmt.Errorf("lease not found")
 	}

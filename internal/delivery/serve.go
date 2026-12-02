@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"syscall"
 
 	log "github.com/sirupsen/logrus"
 	"github.com/tentens-tech/shared-lock/internal/bootstrap"
@@ -29,8 +30,10 @@ func sharedLockProcess(cmd *cobra.Command, _ []string) error {
 
 	errGroup, errGroupCtx := errgroup.WithContext(ctx)
 
+	// SIGTERM is what Kubernetes and docker stop send, SIGINT is Ctrl+C.
 	var runChan = make(chan os.Signal, 1)
-	signal.Notify(runChan, os.Interrupt)
+	signal.Notify(runChan, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(runChan)
 
 	configuration := config.NewConfig()
 	if configuration.Debug {
@@ -43,13 +46,16 @@ func sharedLockProcess(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	errGroup.Go(func() error {
-		server := httpserver.New(app)
+	// The server is created before anything can call Shutdown on it: a signal
+	// received during startup stays queued in runChan and shuts it down below.
+	server := httpserver.New(app)
+	server.Init(&configuration.Server)
 
+	errGroup.Go(func() error {
 		log.Printf("Server is starting on %s\n", configuration.Server.Port)
 		serverErrChan := make(chan error, 1)
 		go func() {
-			if err := server.Start(&configuration.Server); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			if err := server.Start(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				log.Errorf("Server encountered an error: %v", err)
 				serverErrChan <- err
 				return
@@ -70,7 +76,7 @@ func sharedLockProcess(cmd *cobra.Command, _ []string) error {
 			defer cancel()
 
 			log.Printf("Server is shutting down due to %+v\n", interrupt)
-			if err := server.Server.Shutdown(ctxWithTimeout); err != nil {
+			if err := server.Shutdown(ctxWithTimeout); err != nil {
 				log.Errorf("Server was unable to gracefully shutdown due to err: %+v", err)
 				return err
 			}

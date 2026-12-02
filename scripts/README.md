@@ -36,7 +36,7 @@ go build -o load scripts/load.go
 ### Command Line Options
 
 | Option | Description | Default |
-|--------|-------------|---------|
+| ------ | ----------- | ------- |
 | `-url` | Base URL of the application | `http://localhost:8080` |
 | `-endpoint` | API endpoint to test | `/lease` |
 | `-method` | HTTP method to use | `POST` |
@@ -64,4 +64,4 @@ Average latency: 45.32 ms
 2. Monitor the application's resource usage (CPU, memory, network) during the test.
 3. Look for patterns in failed requests to identify potential bottlenecks.
 4. Consider testing different endpoints and request payloads to simulate real-world usage.
-5. For production testing, consider using a dedicated load testing machine to avoid affecting the application server. 
+5. For production testing, consider using a dedicated load testing machine to avoid affecting the application server.

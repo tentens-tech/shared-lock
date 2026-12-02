@@ -1,14 +1,14 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"strconv"
 	"time"
 
-	_ "net/http/pprof"
+	_ "net/http/pprof" //nolint:gosec // served only on the app mux when SHARED_LOCK_PPROF_ENABLED=true
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	log "github.com/sirupsen/logrus"
@@ -35,7 +35,9 @@ func New(app *application.Application) *Server {
 	}
 }
 
-func (s *Server) Start(cfg *config.ServerCfg) error {
+// Init creates the HTTP server from cfg. Call it before Start and Shutdown, so
+// that Shutdown works even if it runs before Start, e.g. on an early SIGTERM.
+func (s *Server) Init(cfg *config.ServerCfg) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/lease", s.handleLease)
 	mux.HandleFunc("/keepalive", s.handleKeepalive)
@@ -53,8 +55,17 @@ func (s *Server) Start(cfg *config.ServerCfg) error {
 		WriteTimeout: cfg.Timeout.Write,
 		IdleTimeout:  cfg.Timeout.Idle,
 	}
+}
 
+// Start serves HTTP until Shutdown. It returns http.ErrServerClosed after
+// Shutdown, also when Shutdown was called before Start.
+func (s *Server) Start() error {
 	return s.Server.ListenAndServe()
+}
+
+// Shutdown gracefully stops the server, waiting for active requests until ctx is done.
+func (s *Server) Shutdown(ctx context.Context) error {
+	return s.Server.Shutdown(ctx)
 }
 
 func (s *Server) handleLease(w http.ResponseWriter, r *http.Request) {
@@ -104,7 +115,7 @@ func (s *Server) handleLease(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}
 
-	_, err = w.Write([]byte(fmt.Sprintf("%v", leaseID)))
+	_, err = w.Write([]byte(strconv.FormatInt(leaseID, 10)))
 	if err != nil {
 		log.Errorf("Failed to write response for /lease endpoint, %v", err)
 		return
@@ -142,6 +153,6 @@ func (s *Server) handleKeepalive(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
