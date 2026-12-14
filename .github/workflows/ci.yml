@@ -225,9 +225,11 @@ jobs:
           reporter: java-junit
           fail-on-error: false
 
-      # Tokenless-safe: forks and repositories without CODECOV_TOKEN never fail the build
+      # Tokenless-safe: forks and repositories without CODECOV_TOKEN never fail the build.
+      # continue-on-error also covers failures before the action runs, e.g. a malformed CODECOV_TOKEN
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        continue-on-error: true
         with:
           files: ./coverage.out
           fail_ci_if_error: false
