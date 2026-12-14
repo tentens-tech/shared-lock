@@ -171,7 +171,10 @@ run_suite() {
   expect_status 500 "$res" "keepalive with a malformed lease ID"
 
   # Metrics
-  curl -fsS --max-time 10 "$BASE_URL/metrics" | grep -q '^go_goroutines' || fail "/metrics has no Go runtime metrics"
+  # Read the body first: with pipefail, grep -q exiting early makes curl fail with a write error (23)
+  local metrics
+  metrics=$(curl -fsS --max-time 10 "$BASE_URL/metrics") || fail "/metrics request failed"
+  grep -q '^go_goroutines' <<< "$metrics" || fail "/metrics has no Go runtime metrics"
   log "ok: /metrics"
 
   # docker stop sends SIGTERM, like Kubernetes: the server shuts down gracefully
@@ -179,7 +182,9 @@ run_suite() {
   local exit_code
   exit_code=$(docker inspect -f '{{.State.ExitCode}}' "$PREFIX-$suite-app")
   [ "$exit_code" = "0" ] || fail "graceful shutdown on SIGTERM: want exit code 0, got $exit_code"
-  docker logs "$PREFIX-$suite-app" 2>&1 | grep -q 'shutting down' || fail "no shutdown message in the logs"
+  local app_logs
+  app_logs=$(docker logs "$PREFIX-$suite-app" 2>&1)
+  grep -q 'shutting down' <<< "$app_logs" || fail "no shutdown message in the logs"
   log "ok: graceful shutdown on SIGTERM"
 }
 
